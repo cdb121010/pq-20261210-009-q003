@@ -31,6 +31,16 @@ module reader_scanner (
     input wire [7:0] sample_gray,
     input wire sample_end_line,
     input wire sample_end_page,
+    // Preset small-block background reference sideband from the bench fixture.
+    // block_col is the first column of the marked block (a preset boundary).
+    // block_valid is a one-cycle strobe (same style as cfg_valid); the map
+    // always accepts a marker. A trusted marker is the only thing allowed to
+    // replace the fixed page threshold / calibrated white inside that block.
+    input wire block_valid,
+    input wire [4:0] block_col,
+    input wire block_trust,
+    input wire [7:0] block_bg,
+    input wire [7:0] block_threshold,
     output wire stream_valid,
     input wire stream_ready,
     output wire [31:0] stream_data,
@@ -82,6 +92,13 @@ module reader_scanner (
     wire [5:0] bbox_first, bbox_last;
     wire bbox_valid;
     wire [7:0] quality;
+    wire [7:0] block_eff_white, block_eff_threshold;
+    wire block_col_trusted;
+    wire [3:0] block_trust_mask, block_known_mask;
+    wire [4:0] block_trust_left, block_trust_right;
+    wire [5:0] block_trust_columns;
+    wire trust_present;
+    wire [7:0] quality_eff;
     wire [191:0] record_payload, packet_payload;
     wire enqueue, enqueue_ready, dequeue, dequeue_valid;
     wire select_receipt;
@@ -162,6 +179,35 @@ module reader_scanner (
         .collecting(collecting)
     );
 
+    block_map block_policy(
+        .clk(clk),
+        .rst(rst),
+        .clear(opened),
+        .desc_valid(block_valid),
+        .desc_col(block_col),
+        .desc_trust(block_trust),
+        .desc_bg(block_bg),
+        .desc_thr(block_threshold),
+        .col(cal_col),
+        .width(width),
+        .page_threshold(threshold),
+        .cal_white(white),
+        .eff_white(block_eff_white),
+        .eff_threshold(block_eff_threshold),
+        .col_trusted(block_col_trusted),
+        .trust_mask(block_trust_mask),
+        .known_mask(block_known_mask),
+        .trust_left(block_trust_left),
+        .trust_right(block_trust_right),
+        .trust_columns(block_trust_columns)
+    );
+
+    // The trust-presence bit rides in the previously unused upper nibble of
+    // the page quality byte (bit 4). Pages without a trusted block keep the
+    // exact original quality value and therefore the exact receipt flags.
+    assign trust_present = block_trust_mask != 4'd0;
+    assign quality_eff = {quality[7:5], trust_present, quality[3:0]};
+
     line_capture capture(
         .clk(clk),
         .rst(rst),
@@ -178,6 +224,8 @@ module reader_scanner (
         .cal_col(cal_col),
         .cal_dark(dark),
         .cal_white(white),
+        .block_white(block_eff_white),
+        .block_threshold(block_eff_threshold),
         .row_valid(capture_valid),
         .row_ready(capture_row_ready),
         .row_bits(capture_bits),
@@ -326,7 +374,7 @@ module reader_scanner (
         .bands(bands),
         .rows(rows),
         .occupied_rows(occupied_rows),
-        .quality(quality),
+        .quality(quality_eff),
         .bbox_valid(bbox_valid),
         .bbox_left(bbox_left),
         .bbox_right(bbox_right),
@@ -411,8 +459,11 @@ module reader_scanner (
             13: status_data = {pixels,ink};
             14: status_data = {low_clip,high_clip};
             15: status_data = {segments,bands};
-            16: status_data = {15'b0,last_failed,8'b0,quality};
+            16: status_data = {15'b0,last_failed,8'b0,quality_eff};
             17: status_data = {3'b0,bbox_left,3'b0,bbox_right,2'b0,bbox_first,2'b0,bbox_last};
+            18: status_data = {24'b0,block_trust_mask,block_known_mask};
+            19: status_data = {11'b0,block_trust_right,11'b0,block_trust_left};
+            20: status_data = {26'b0,block_trust_columns};
             default: status_data = 0;
         endcase
     end

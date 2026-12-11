@@ -19,6 +19,13 @@ module tb_core;
     wire sample_ready;
     reg [7:0] sample_gray=0;
     reg sample_end_line=0,sample_end_page=0;
+    // Block background sideband is unused by the legacy scenarios: no marker
+    // is ever asserted, so the scanner stays on the fixed-threshold path.
+    reg block_valid=0;
+    reg [4:0] block_col=0;
+    reg block_trust=0;
+    reg [7:0] block_bg=0;
+    reg [7:0] block_threshold=0;
     wire stream_valid,stream_first,stream_last;
     reg stream_ready=0;
     wire [31:0] stream_data;
